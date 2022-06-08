@@ -1102,7 +1102,12 @@ func (d *Decimal) UnmarshalDynamoDBAttributeValue(av *dynamodb.AttributeValue) e
 
 // MarshalDynamoDBAttributeValue implements the dynamodbattribute.Marshaler interface
 func (d Decimal) MarshalDynamoDBAttributeValue(av *dynamodb.AttributeValue) error {
-	str := d.String()
+	v, err := strconv.ParseFloat(d.String(), 64)
+	if err != nil {
+		return err
+	}
+
+	str := fmt.Sprintf("%f", v)
 
 	av.N = &str
 	return nil
