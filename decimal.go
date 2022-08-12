@@ -19,6 +19,7 @@ package decimal
 import (
 	"database/sql/driver"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -26,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go/service/dynamodb"
 )
 
@@ -1082,7 +1084,7 @@ func (d Decimal) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalDynamoDBAttributeValue implements the dynamodbattribute.Unmarshaler interface.
-func (d *Decimal) UnmarshalDynamoDBAttributeValue(av *dynamodb.AttributeValue) error {
+func (d *Decimal) unmarshalDynamoDBAttributeValue(av *dynamodb.AttributeValue) error {
 	if av.N == nil {
 		return nil
 	}
@@ -1101,7 +1103,7 @@ func (d *Decimal) UnmarshalDynamoDBAttributeValue(av *dynamodb.AttributeValue) e
 }
 
 // MarshalDynamoDBAttributeValue implements the dynamodbattribute.Marshaler interface
-func (d Decimal) MarshalDynamoDBAttributeValue(av *dynamodb.AttributeValue) error {
+func (d Decimal) marshalDynamoDBAttributeValue(av *dynamodb.AttributeValue) error {
 	v, err := strconv.ParseFloat(d.String(), 64)
 	if err != nil {
 		return err
@@ -1113,13 +1115,45 @@ func (d Decimal) MarshalDynamoDBAttributeValue(av *dynamodb.AttributeValue) erro
 	return nil
 }
 
+func (d *Decimal) UnmarshalDynamoDBAttributeValue(av types.AttributeValue) error {
+	v, ok := av.(*types.AttributeValueMemberN)
+	if !ok {
+		return errors.New("incorrect dynamodb decimal type")
+	}
+
+	str, err := unquoteIfQuoted(v.Value)
+	if err != nil {
+		return fmt.Errorf("Error decoding string '%s': %s", v.Value, err)
+	}
+
+	decimal, err := NewFromString(str)
+	*d = decimal
+	if err != nil {
+		return fmt.Errorf("Error decoding string '%s': %s", str, err)
+	}
+	return nil
+}
+
+func (d Decimal) MarshalDynamoDBAttributeValue() (types.AttributeValue, error) {
+	v, err := strconv.ParseFloat(d.String(), 64)
+	if err != nil {
+		return &types.AttributeValueMemberN{}, err
+	}
+
+	str := fmt.Sprintf("%f", v)
+
+	return &types.AttributeValueMemberN{
+		Value: str,
+	}, nil
+}
+
 func (d *Decimal) UnmarshalDynamo(av *dynamodb.AttributeValue) error {
-	return d.UnmarshalDynamoDBAttributeValue(av)
+	return d.unmarshalDynamoDBAttributeValue(av)
 }
 
 func (d Decimal) MarshalDynamo() (*dynamodb.AttributeValue, error) {
 	av := dynamodb.AttributeValue{}
-	err := d.MarshalDynamoDBAttributeValue(&av)
+	err := d.marshalDynamoDBAttributeValue(&av)
 	return &av, err
 }
 
