@@ -1,4 +1,4 @@
-module github.com/basset-la/decimal
+module github.com/mendel-travel/decimal
 
 require (
 	github.com/aws/aws-sdk-go v1.35.17
