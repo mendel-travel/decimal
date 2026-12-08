@@ -118,6 +118,11 @@ func TestNewFromFloat(t *testing.T) {
 		}
 	}
 
+	assertPanicsOnNonFinite(t, NewFromFloat)
+}
+
+func assertPanicsOnNonFinite(t *testing.T, newDecimal func(f float64) Decimal) {
+	t.Helper()
 	shouldPanicOn := []float64{
 		math.NaN(),
 		math.Inf(1),
@@ -126,7 +131,7 @@ func TestNewFromFloat(t *testing.T) {
 
 	for _, n := range shouldPanicOn {
 		var d Decimal
-		if !didPanic(func() { d = NewFromFloat(n) }) {
+		if !didPanic(func() { d = newDecimal(n) }) {
 			t.Fatalf("Expected panic when creating a Decimal from %v, got %v instead", n, d.String())
 		}
 	}
@@ -462,18 +467,7 @@ func TestNewFromFloatWithExponent(t *testing.T) {
 		}
 	}
 
-	shouldPanicOn := []float64{
-		math.NaN(),
-		math.Inf(1),
-		math.Inf(-1),
-	}
-
-	for _, n := range shouldPanicOn {
-		var d Decimal
-		if !didPanic(func() { d = NewFromFloatWithExponent(n, 0) }) {
-			t.Fatalf("Expected panic when creating a Decimal from %v, got %v instead", n, d.String())
-		}
-	}
+	assertPanicsOnNonFinite(t, func(f float64) Decimal { return NewFromFloatWithExponent(f, 0) })
 }
 
 func TestNewFromInt(t *testing.T) {
@@ -576,22 +570,7 @@ func TestJSON(t *testing.T) {
 				doc.Amount.value.String(), doc.Amount.exp)
 		}
 
-		out, err := json.Marshal(&doc)
-		if err != nil {
-			t.Errorf("error marshaling %+v: %v", doc, err)
-		} else if string(out) != docStr {
-			t.Errorf("expected %s, got %s", docStr, string(out))
-		}
-
-		// make sure unquoted marshalling works too
-		MarshalJSONWithoutQuotes = true
-		out, err = json.Marshal(&doc)
-		if err != nil {
-			t.Errorf("error marshaling %+v: %v", doc, err)
-		} else if string(out) != docStrNumber {
-			t.Errorf("expected %s, got %s", docStrNumber, string(out))
-		}
-		MarshalJSONWithoutQuotes = false
+		assertMarshalJSON(t, &doc, docStr, docStrNumber)
 	}
 }
 
@@ -652,22 +631,7 @@ func TestNullDecimalJSON(t *testing.T) {
 			}
 		}
 
-		out, err := json.Marshal(&doc)
-		if err != nil {
-			t.Errorf("error marshaling %+v: %v", doc, err)
-		} else if string(out) != docStr {
-			t.Errorf("expected %s, got %s", docStr, string(out))
-		}
-
-		// make sure unquoted marshalling works too
-		MarshalJSONWithoutQuotes = true
-		out, err = json.Marshal(&doc)
-		if err != nil {
-			t.Errorf("error marshaling %+v: %v", doc, err)
-		} else if string(out) != docStrNumber {
-			t.Errorf("expected %s, got %s", docStrNumber, string(out))
-		}
-		MarshalJSONWithoutQuotes = false
+		assertMarshalJSON(t, &doc, docStr, docStrNumber)
 	}
 
 	var doc struct {
@@ -684,21 +648,25 @@ func TestNullDecimalJSON(t *testing.T) {
 	}
 
 	expected := `{"amount":null}`
-	out, err := json.Marshal(&doc)
+	expectedUnquoted := `{"amount":null}`
+	assertMarshalJSON(t, &doc, expected, expectedUnquoted)
+}
+
+func assertMarshalJSON(t *testing.T, doc interface{}, docStr, docStrNumber string) {
+	t.Helper()
+	out, err := json.Marshal(doc)
 	if err != nil {
 		t.Errorf("error marshaling %+v: %v", doc, err)
-	} else if string(out) != expected {
-		t.Errorf("expected %s, got %s", expected, string(out))
+	} else if string(out) != docStr {
+		t.Errorf("expected %s, got %s", docStr, string(out))
 	}
 
-	// make sure unquoted marshalling works too
 	MarshalJSONWithoutQuotes = true
-	expectedUnquoted := `{"amount":null}`
-	out, err = json.Marshal(&doc)
+	out, err = json.Marshal(doc)
 	if err != nil {
 		t.Errorf("error marshaling %+v: %v", doc, err)
-	} else if string(out) != expectedUnquoted {
-		t.Errorf("expected %s, got %s", expectedUnquoted, string(out))
+	} else if string(out) != docStrNumber {
+		t.Errorf("expected %s, got %s", docStrNumber, string(out))
 	}
 	MarshalJSONWithoutQuotes = false
 }
@@ -919,43 +887,57 @@ func TestDecimal_Ceil(t *testing.T) {
 	}
 }
 
-func TestDecimal_RoundAndStringFixed(t *testing.T) {
-	type testData struct {
-		input         string
-		places        int32
-		expected      string
-		expectedFixed string
-	}
-	tests := []testData{
-		{"1.454", 0, "1", ""},
-		{"1.454", 1, "1.5", ""},
-		{"1.454", 2, "1.45", ""},
-		{"1.454", 3, "1.454", ""},
-		{"1.454", 4, "1.454", "1.4540"},
-		{"1.454", 5, "1.454", "1.45400"},
-		{"1.554", 0, "2", ""},
-		{"1.554", 1, "1.6", ""},
-		{"1.554", 2, "1.55", ""},
-		{"0.554", 0, "1", ""},
-		{"0.454", 0, "0", ""},
-		{"0.454", 5, "0.454", "0.45400"},
-		{"0", 0, "0", ""},
-		{"0", 1, "0", "0.0"},
-		{"0", 2, "0", "0.00"},
-		{"0", -1, "0", ""},
-		{"5", 2, "5", "5.00"},
-		{"5", 1, "5", "5.0"},
-		{"5", 0, "5", ""},
-		{"500", 2, "500", "500.00"},
-		{"545", -1, "550", ""},
-		{"545", -2, "500", ""},
-		{"545", -3, "1000", ""},
-		{"545", -4, "0", ""},
-		{"499", -3, "0", ""},
-		{"499", -4, "0", ""},
-	}
+type roundTestData struct {
+	input         string
+	places        int32
+	expected      string
+	expectedFixed string
+}
 
-	// add negative number tests
+var roundHalfTests = []roundTestData{
+	{"1.454", 0, "1", ""},
+	{"1.454", 1, "1.5", ""},
+	{"1.454", 2, "1.45", ""},
+	{"1.554", 0, "2", ""},
+	{"1.554", 1, "1.6", ""},
+	{"1.554", 2, "1.55", ""},
+	{"0.554", 0, "1", ""},
+	{"0.454", 0, "0", ""},
+	{"545", -2, "500", ""},
+	{"545", -3, "1000", ""},
+	{"545", -4, "0", ""},
+	{"499", -3, "0", ""},
+	{"499", -4, "0", ""},
+}
+
+var roundExactTests = []roundTestData{
+	{"1.454", 3, "1.454", ""},
+	{"1.454", 4, "1.454", "1.4540"},
+	{"1.454", 5, "1.454", "1.45400"},
+	{"0.454", 5, "0.454", "0.45400"},
+	{"5", 2, "5", "5.00"},
+	{"5", 1, "5", "5.0"},
+	{"5", 0, "5", ""},
+	{"500", 2, "500", "500.00"},
+}
+
+var roundZeroTests = []roundTestData{
+	{"0", 0, "0", ""},
+	{"0", 1, "0", "0.0"},
+	{"0", 2, "0", "0.00"},
+	{"0", -1, "0", ""},
+}
+
+func concatRoundTests(groups ...[]roundTestData) []roundTestData {
+	var tests []roundTestData
+	for _, group := range groups {
+		tests = append(tests, group...)
+	}
+	return tests
+}
+
+func negatedRoundTests(tests []roundTestData) []roundTestData {
+	negated := make([]roundTestData, 0, len(tests))
 	for _, test := range tests {
 		expected := test.expected
 		if expected != "0" {
@@ -965,299 +947,162 @@ func TestDecimal_RoundAndStringFixed(t *testing.T) {
 		if strings.ContainsAny(expectedStr, "123456789") && expectedStr != "" {
 			expectedStr = "-" + expectedStr
 		}
-		tests = append(tests,
-			testData{"-" + test.input, test.places, expected, expectedStr})
+		negated = append(negated, roundTestData{"-" + test.input, test.places, expected, expectedStr})
 	}
+	return negated
+}
 
+func withNegatedRoundTests(tests []roundTestData) []roundTestData {
+	return append(tests, negatedRoundTests(tests)...)
+}
+
+func assertRoundAndStringFixed(t *testing.T, tests []roundTestData, operation string,
+	round func(d Decimal, places int32) Decimal, fixed func(d, rounded Decimal, places int32) string) {
+	t.Helper()
 	for _, test := range tests {
 		d, err := NewFromString(test.input)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		// test Round
 		expected, err := NewFromString(test.expected)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := d.Round(test.places)
+		got := round(d, test.places)
 		if !got.Equal(expected) {
-			t.Errorf("Rounding %s to %d places, got %s, expected %s",
-				d, test.places, got, expected)
+			t.Errorf("%s %s to %d places, got %s, expected %s",
+				operation, d, test.places, got, expected)
 		}
 
-		// test StringFixed
 		if test.expectedFixed == "" {
 			test.expectedFixed = test.expected
 		}
-		gotStr := d.StringFixed(test.places)
+		gotStr := fixed(d, got, test.places)
 		if gotStr != test.expectedFixed {
 			t.Errorf("(%s).StringFixed(%d): got %s, expected %s",
 				d, test.places, gotStr, test.expectedFixed)
 		}
 	}
+}
+
+func stringFixedOfRounded(_, rounded Decimal, places int32) string {
+	return rounded.StringFixed(places)
+}
+
+func TestDecimal_RoundAndStringFixed(t *testing.T) {
+	tests := withNegatedRoundTests(concatRoundTests(
+		roundHalfTests,
+		[]roundTestData{{"545", -1, "550", ""}},
+		roundExactTests,
+		roundZeroTests,
+	))
+
+	assertRoundAndStringFixed(t, tests, "Rounding", Decimal.Round,
+		func(d, _ Decimal, places int32) string { return d.StringFixed(places) })
 }
 
 func TestDecimal_RoundUpAndStringFixed(t *testing.T) {
-	type testData struct {
-		input         string
-		places        int32
-		expected      string
-		expectedFixed string
-	}
-	tests := []testData{
-		{"1.454", 0, "2", ""},
-		{"1.454", 1, "1.5", ""},
-		{"1.454", 2, "1.46", ""},
-		{"1.454", 3, "1.454", ""},
-		{"1.454", 4, "1.454", "1.4540"},
-		{"1.454", 5, "1.454", "1.45400"},
-		{"1.554", 0, "2", ""},
-		{"1.554", 1, "1.6", ""},
-		{"1.554", 2, "1.56", ""},
-		{"0.554", 0, "1", ""},
-		{"0.454", 0, "1", ""},
-		{"0.454", 5, "0.454", "0.45400"},
-		{"0", 0, "0", ""},
-		{"0", 1, "0", "0.0"},
-		{"0", 2, "0", "0.00"},
-		{"0", -1, "0", ""},
-		{"5", 2, "5", "5.00"},
-		{"5", 1, "5", "5.0"},
-		{"5", 0, "5", ""},
-		{"500", 2, "500", "500.00"},
-		{"545", -1, "550", ""},
-		{"545", -2, "600", ""},
-		{"545", -3, "1000", ""},
-		{"545", -4, "10000", ""},
-		{"499", -3, "1000", ""},
-		{"499", -4, "10000", ""},
-		{"1.1001", 2, "1.11", ""},
-		{"-1.1001", 2, "-1.10", ""},
-		{"-1.454", 0, "-1", ""},
-		{"-1.454", 1, "-1.4", ""},
-		{"-1.454", 2, "-1.45", ""},
-		{"-1.454", 3, "-1.454", ""},
-		{"-1.454", 4, "-1.454", "-1.4540"},
-		{"-1.454", 5, "-1.454", "-1.45400"},
-		{"-1.554", 0, "-1", ""},
-		{"-1.554", 1, "-1.5", ""},
-		{"-1.554", 2, "-1.55", ""},
-		{"-0.554", 0, "0", ""},
-		{"-0.454", 0, "0", ""},
-		{"-0.454", 5, "-0.454", "-0.45400"},
-		{"-5", 2, "-5", "-5.00"},
-		{"-5", 1, "-5", "-5.0"},
-		{"-5", 0, "-5", ""},
-		{"-500", 2, "-500", "-500.00"},
-		{"-545", -1, "-540", ""},
-		{"-545", -2, "-500", ""},
-		{"-545", -3, "0", ""},
-		{"-545", -4, "0", ""},
-		{"-499", -3, "0", ""},
-		{"-499", -4, "0", ""},
-	}
+	tests := concatRoundTests(
+		[]roundTestData{
+			{"1.454", 0, "2", ""},
+			{"1.454", 1, "1.5", ""},
+			{"1.454", 2, "1.46", ""},
+			{"1.554", 0, "2", ""},
+			{"1.554", 1, "1.6", ""},
+			{"1.554", 2, "1.56", ""},
+			{"0.554", 0, "1", ""},
+			{"0.454", 0, "1", ""},
+			{"545", -1, "550", ""},
+			{"545", -2, "600", ""},
+			{"545", -3, "1000", ""},
+			{"545", -4, "10000", ""},
+			{"499", -3, "1000", ""},
+			{"499", -4, "10000", ""},
+			{"1.1001", 2, "1.11", ""},
+			{"-1.1001", 2, "-1.10", ""},
+			{"-1.454", 0, "-1", ""},
+			{"-1.454", 1, "-1.4", ""},
+			{"-1.454", 2, "-1.45", ""},
+			{"-1.554", 0, "-1", ""},
+			{"-1.554", 1, "-1.5", ""},
+			{"-1.554", 2, "-1.55", ""},
+			{"-0.554", 0, "0", ""},
+			{"-0.454", 0, "0", ""},
+			{"-545", -1, "-540", ""},
+			{"-545", -2, "-500", ""},
+			{"-545", -3, "0", ""},
+			{"-545", -4, "0", ""},
+			{"-499", -3, "0", ""},
+			{"-499", -4, "0", ""},
+		},
+		roundExactTests,
+		roundZeroTests,
+		negatedRoundTests(roundExactTests),
+	)
 
-	for _, test := range tests {
-		d, err := NewFromString(test.input)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		// test Round
-		expected, err := NewFromString(test.expected)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := d.RoundUp(test.places)
-		if !got.Equal(expected) {
-			t.Errorf("Rounding up %s to %d places, got %s, expected %s",
-				d, test.places, got, expected)
-		}
-
-		// test StringFixed
-		if test.expectedFixed == "" {
-			test.expectedFixed = test.expected
-		}
-		gotStr := got.StringFixed(test.places)
-		if gotStr != test.expectedFixed {
-			t.Errorf("(%s).StringFixed(%d): got %s, expected %s",
-				d, test.places, gotStr, test.expectedFixed)
-		}
-	}
+	assertRoundAndStringFixed(t, tests, "Rounding up", Decimal.RoundUp, stringFixedOfRounded)
 }
 
 func TestDecimal_RoundDownAndStringFixed(t *testing.T) {
-	type testData struct {
-		input         string
-		places        int32
-		expected      string
-		expectedFixed string
-	}
-	tests := []testData{
-		{"1.454", 0, "1", ""},
-		{"1.454", 1, "1.4", ""},
-		{"1.454", 2, "1.45", ""},
-		{"1.454", 3, "1.454", ""},
-		{"1.454", 4, "1.454", "1.4540"},
-		{"1.454", 5, "1.454", "1.45400"},
-		{"1.554", 0, "1", ""},
-		{"1.554", 1, "1.5", ""},
-		{"1.554", 2, "1.55", ""},
-		{"0.554", 0, "0", ""},
-		{"0.454", 0, "0", ""},
-		{"0.454", 5, "0.454", "0.45400"},
-		{"0", 0, "0", ""},
-		{"0", 1, "0", "0.0"},
-		{"0", 2, "0", "0.00"},
-		{"0", -1, "0", ""},
-		{"5", 2, "5", "5.00"},
-		{"5", 1, "5", "5.0"},
-		{"5", 0, "5", ""},
-		{"500", 2, "500", "500.00"},
-		{"545", -1, "540", ""},
-		{"545", -2, "500", ""},
-		{"545", -3, "0", ""},
-		{"545", -4, "0", ""},
-		{"499", -3, "0", ""},
-		{"499", -4, "0", ""},
-		{"1.1001", 2, "1.10", ""},
-		{"-1.1001", 2, "-1.11", ""},
-		{"-1.454", 0, "-2", ""},
-		{"-1.454", 1, "-1.5", ""},
-		{"-1.454", 2, "-1.46", ""},
-		{"-1.454", 3, "-1.454", ""},
-		{"-1.454", 4, "-1.454", "-1.4540"},
-		{"-1.454", 5, "-1.454", "-1.45400"},
-		{"-1.554", 0, "-2", ""},
-		{"-1.554", 1, "-1.6", ""},
-		{"-1.554", 2, "-1.56", ""},
-		{"-0.554", 0, "-1", ""},
-		{"-0.454", 0, "-1", ""},
-		{"-0.454", 5, "-0.454", "-0.45400"},
-		{"-5", 2, "-5", "-5.00"},
-		{"-5", 1, "-5", "-5.0"},
-		{"-5", 0, "-5", ""},
-		{"-500", 2, "-500", "-500.00"},
-		{"-545", -1, "-550", ""},
-		{"-545", -2, "-600", ""},
-		{"-545", -3, "-1000", ""},
-		{"-545", -4, "-10000", ""},
-		{"-499", -3, "-1000", ""},
-		{"-499", -4, "-10000", ""},
-	}
+	tests := concatRoundTests(
+		[]roundTestData{
+			{"1.454", 0, "1", ""},
+			{"1.454", 1, "1.4", ""},
+			{"1.454", 2, "1.45", ""},
+			{"1.554", 0, "1", ""},
+			{"1.554", 1, "1.5", ""},
+			{"1.554", 2, "1.55", ""},
+			{"0.554", 0, "0", ""},
+			{"0.454", 0, "0", ""},
+			{"545", -1, "540", ""},
+			{"545", -2, "500", ""},
+			{"545", -3, "0", ""},
+			{"545", -4, "0", ""},
+			{"499", -3, "0", ""},
+			{"499", -4, "0", ""},
+			{"1.1001", 2, "1.10", ""},
+			{"-1.1001", 2, "-1.11", ""},
+			{"-1.454", 0, "-2", ""},
+			{"-1.454", 1, "-1.5", ""},
+			{"-1.454", 2, "-1.46", ""},
+			{"-1.554", 0, "-2", ""},
+			{"-1.554", 1, "-1.6", ""},
+			{"-1.554", 2, "-1.56", ""},
+			{"-0.554", 0, "-1", ""},
+			{"-0.454", 0, "-1", ""},
+			{"-545", -1, "-550", ""},
+			{"-545", -2, "-600", ""},
+			{"-545", -3, "-1000", ""},
+			{"-545", -4, "-10000", ""},
+			{"-499", -3, "-1000", ""},
+			{"-499", -4, "-10000", ""},
+		},
+		roundExactTests,
+		roundZeroTests,
+		negatedRoundTests(roundExactTests),
+	)
 
-	for _, test := range tests {
-		d, err := NewFromString(test.input)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		// test Round
-		expected, err := NewFromString(test.expected)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := d.RoundDown(test.places)
-		if !got.Equal(expected) {
-			t.Errorf("Rounding down %s to %d places, got %s, expected %s",
-				d, test.places, got, expected)
-		}
-
-		// test StringFixed
-		if test.expectedFixed == "" {
-			test.expectedFixed = test.expected
-		}
-		gotStr := got.StringFixed(test.places)
-		if gotStr != test.expectedFixed {
-			t.Errorf("(%s).StringFixed(%d): got %s, expected %s",
-				d, test.places, gotStr, test.expectedFixed)
-		}
-	}
+	assertRoundAndStringFixed(t, tests, "Rounding down", Decimal.RoundDown, stringFixedOfRounded)
 }
 
 func TestDecimal_BankRoundAndStringFixed(t *testing.T) {
-	type testData struct {
-		input         string
-		places        int32
-		expected      string
-		expectedFixed string
-	}
-	tests := []testData{
-		{"1.454", 0, "1", ""},
-		{"1.454", 1, "1.5", ""},
-		{"1.454", 2, "1.45", ""},
-		{"1.454", 3, "1.454", ""},
-		{"1.454", 4, "1.454", "1.4540"},
-		{"1.454", 5, "1.454", "1.45400"},
-		{"1.554", 0, "2", ""},
-		{"1.554", 1, "1.6", ""},
-		{"1.554", 2, "1.55", ""},
-		{"0.554", 0, "1", ""},
-		{"0.454", 0, "0", ""},
-		{"0.454", 5, "0.454", "0.45400"},
-		{"0", 0, "0", ""},
-		{"0", 1, "0", "0.0"},
-		{"0", 2, "0", "0.00"},
-		{"0", -1, "0", ""},
-		{"5", 2, "5", "5.00"},
-		{"5", 1, "5", "5.0"},
-		{"5", 0, "5", ""},
-		{"500", 2, "500", "500.00"},
-		{"545", -2, "500", ""},
-		{"545", -3, "1000", ""},
-		{"545", -4, "0", ""},
-		{"499", -3, "0", ""},
-		{"499", -4, "0", ""},
-		{"1.45", 1, "1.4", ""},
-		{"1.55", 1, "1.6", ""},
-		{"1.65", 1, "1.6", ""},
-		{"545", -1, "540", ""},
-		{"565", -1, "560", ""},
-		{"555", -1, "560", ""},
-	}
+	tests := withNegatedRoundTests(concatRoundTests(
+		roundHalfTests,
+		roundExactTests,
+		roundZeroTests,
+		[]roundTestData{
+			{"1.45", 1, "1.4", ""},
+			{"1.55", 1, "1.6", ""},
+			{"1.65", 1, "1.6", ""},
+			{"545", -1, "540", ""},
+			{"565", -1, "560", ""},
+			{"555", -1, "560", ""},
+		},
+	))
 
-	// add negative number tests
-	for _, test := range tests {
-		expected := test.expected
-		if expected != "0" {
-			expected = "-" + expected
-		}
-		expectedStr := test.expectedFixed
-		if strings.ContainsAny(expectedStr, "123456789") && expectedStr != "" {
-			expectedStr = "-" + expectedStr
-		}
-		tests = append(tests,
-			testData{"-" + test.input, test.places, expected, expectedStr})
-	}
-
-	for _, test := range tests {
-		d, err := NewFromString(test.input)
-		if err != nil {
-			panic(err)
-		}
-
-		// test Round
-		expected, err := NewFromString(test.expected)
-		if err != nil {
-			panic(err)
-		}
-		got := d.RoundBank(test.places)
-		if !got.Equal(expected) {
-			t.Errorf("Bank Rounding %s to %d places, got %s, expected %s",
-				d, test.places, got, expected)
-		}
-
-		// test StringFixed
-		if test.expectedFixed == "" {
-			test.expectedFixed = test.expected
-		}
-		gotStr := d.StringFixedBank(test.places)
-		if gotStr != test.expectedFixed {
-			t.Errorf("(%s).StringFixed(%d): got %s, expected %s",
-				d, test.places, gotStr, test.expectedFixed)
-		}
-	}
+	assertRoundAndStringFixed(t, tests, "Bank Rounding", Decimal.RoundBank,
+		func(d, _ Decimal, places int32) string { return d.StringFixedBank(places) })
 }
 
 func TestDecimal_Uninitialized(t *testing.T) {
@@ -1312,21 +1157,13 @@ func TestDecimal_Uninitialized(t *testing.T) {
 	}
 }
 
-func TestDecimal_Add(t *testing.T) {
-	type Inp struct {
-		a string
-		b string
-	}
+type stringPair struct {
+	a string
+	b string
+}
 
-	inputs := map[Inp]string{
-		{"2", "3"}:                     "5",
-		{"2454495034", "3451204593"}:   "5905699627",
-		{"24544.95034", ".3451204593"}: "24545.2954604593",
-		{".1", ".1"}:                   "0.2",
-		{".1", "-.1"}:                  "0",
-		{"0", "1.001"}:                 "1.001",
-	}
-
+func assertBinaryOperation(t *testing.T, inputs map[stringPair]string, operation func(a, b Decimal) Decimal) {
+	t.Helper()
 	for inp, res := range inputs {
 		a, err := NewFromString(inp.a)
 		if err != nil {
@@ -1336,20 +1173,28 @@ func TestDecimal_Add(t *testing.T) {
 		if err != nil {
 			t.FailNow()
 		}
-		c := a.Add(b)
+		c := operation(a, b)
 		if c.String() != res {
 			t.Errorf("expected %s, got %s", res, c.String())
 		}
 	}
 }
 
-func TestDecimal_Sub(t *testing.T) {
-	type Inp struct {
-		a string
-		b string
+func TestDecimal_Add(t *testing.T) {
+	inputs := map[stringPair]string{
+		{"2", "3"}:                     "5",
+		{"2454495034", "3451204593"}:   "5905699627",
+		{"24544.95034", ".3451204593"}: "24545.2954604593",
+		{".1", ".1"}:                   "0.2",
+		{".1", "-.1"}:                  "0",
+		{"0", "1.001"}:                 "1.001",
 	}
 
-	inputs := map[Inp]string{
+	assertBinaryOperation(t, inputs, Decimal.Add)
+}
+
+func TestDecimal_Sub(t *testing.T) {
+	inputs := map[stringPair]string{
 		{"2", "3"}:                     "-1",
 		{"12", "3"}:                    "9",
 		{"-2", "9"}:                    "-11",
@@ -1362,20 +1207,7 @@ func TestDecimal_Sub(t *testing.T) {
 		{"2.3", ".3"}:                  "2",
 	}
 
-	for inp, res := range inputs {
-		a, err := NewFromString(inp.a)
-		if err != nil {
-			t.FailNow()
-		}
-		b, err := NewFromString(inp.b)
-		if err != nil {
-			t.FailNow()
-		}
-		c := a.Sub(b)
-		if c.String() != res {
-			t.Errorf("expected %s, got %s", res, c.String())
-		}
-	}
+	assertBinaryOperation(t, inputs, Decimal.Sub)
 }
 
 func TestDecimal_Neg(t *testing.T) {
@@ -1408,12 +1240,7 @@ func TestDecimal_NegFromEmpty(t *testing.T) {
 }
 
 func TestDecimal_Mul(t *testing.T) {
-	type Inp struct {
-		a string
-		b string
-	}
-
-	inputs := map[Inp]string{
+	inputs := map[stringPair]string{
 		{"2", "3"}:                     "6",
 		{"2454495034", "3451204593"}:   "8470964534836491162",
 		{"24544.95034", ".3451204593"}: "8470.964534836491162",
@@ -1421,20 +1248,7 @@ func TestDecimal_Mul(t *testing.T) {
 		{"0", "1.001"}:                 "0",
 	}
 
-	for inp, res := range inputs {
-		a, err := NewFromString(inp.a)
-		if err != nil {
-			t.FailNow()
-		}
-		b, err := NewFromString(inp.b)
-		if err != nil {
-			t.FailNow()
-		}
-		c := a.Mul(b)
-		if c.String() != res {
-			t.Errorf("expected %s, got %s", res, c.String())
-		}
-	}
+	assertBinaryOperation(t, inputs, Decimal.Mul)
 
 	// positive scale
 	c := New(1234, 5).Mul(New(45, -1))
@@ -1725,21 +1539,27 @@ func TestDecimal_DivRound(t *testing.T) {
 		d2, _ := NewFromString(s.d2)
 		result, _ := NewFromString(s.result)
 		prec := s.prec
-		q := d.DivRound(d2, prec)
-		if sign(q)*sign(d)*sign(d2) < 0 {
-			t.Errorf("sign of quotient wrong, got: %v/%v is about %v", d, d2, q)
-		}
-		x := q.Mul(d2).Abs().Sub(d.Abs()).Mul(New(2, 0))
-		if x.Cmp(d2.Abs().Mul(New(1, -prec))) > 0 {
-			t.Errorf("wrong rounding, got: %v/%v prec=%d is about %v", d, d2, prec, q)
-		}
-		if x.Cmp(d2.Abs().Mul(New(-1, -prec))) <= 0 {
-			t.Errorf("wrong rounding, got: %v/%v prec=%d is about %v", d, d2, prec, q)
-		}
+		q := assertDivRound(t, d, d2, prec)
 		if !q.Equal(result) {
 			t.Errorf("rounded division wrong %s / %s scale %d = %s, got %v", s.d, s.d2, prec, s.result, q)
 		}
 	}
+}
+
+func assertDivRound(t *testing.T, d, d2 Decimal, prec int32) Decimal {
+	t.Helper()
+	q := d.DivRound(d2, prec)
+	if sign(q)*sign(d)*sign(d2) < 0 {
+		t.Errorf("sign of quotient wrong, got: %v/%v is about %v", d, d2, q)
+	}
+	x := q.Mul(d2).Abs().Sub(d.Abs()).Mul(New(2, 0))
+	if x.Cmp(d2.Abs().Mul(New(1, -prec))) > 0 {
+		t.Errorf("wrong rounding, got: %v/%v prec=%d is about %v", d, d2, prec, q)
+	}
+	if x.Cmp(d2.Abs().Mul(New(-1, -prec))) <= 0 {
+		t.Errorf("wrong rounding, got: %v/%v prec=%d is about %v", d, d2, prec, q)
+	}
+	return q
 }
 
 func TestDecimal_DivRound2(t *testing.T) {
@@ -1750,17 +1570,7 @@ func TestDecimal_DivRound2(t *testing.T) {
 		}
 		d2 := tc.d2
 		prec := tc.prec
-		q := d.DivRound(d2, prec)
-		if sign(q)*sign(d)*sign(d2) < 0 {
-			t.Errorf("sign of quotient wrong, got: %v/%v is about %v", d, d2, q)
-		}
-		x := q.Mul(d2).Abs().Sub(d.Abs()).Mul(New(2, 0))
-		if x.Cmp(d2.Abs().Mul(New(1, -prec))) > 0 {
-			t.Errorf("wrong rounding, got: %v/%v prec=%d is about %v", d, d2, prec, q)
-		}
-		if x.Cmp(d2.Abs().Mul(New(-1, -prec))) <= 0 {
-			t.Errorf("wrong rounding, got: %v/%v prec=%d is about %v", d, d2, prec, q)
-		}
+		assertDivRound(t, d, d2, prec)
 	}
 }
 
@@ -1837,12 +1647,7 @@ func TestDecimal_RoundCash_Panic(t *testing.T) {
 }
 
 func TestDecimal_Mod(t *testing.T) {
-	type Inp struct {
-		a string
-		b string
-	}
-
-	inputs := map[Inp]string{
+	inputs := map[stringPair]string{
 		{"3", "2"}:                     "1",
 		{"3451204593", "2454495034"}:   "996709559",
 		{"24544.95034", ".3451204593"}: "0.3283950433",
@@ -1853,20 +1658,7 @@ func TestDecimal_Mod(t *testing.T) {
 		{"-7.5", "-2"}:                 "-1.5",
 	}
 
-	for inp, res := range inputs {
-		a, err := NewFromString(inp.a)
-		if err != nil {
-			t.FailNow()
-		}
-		b, err := NewFromString(inp.b)
-		if err != nil {
-			t.FailNow()
-		}
-		c := a.Mod(b)
-		if c.String() != res {
-			t.Errorf("expected %s, got %s", res, c.String())
-		}
-	}
+	assertBinaryOperation(t, inputs, Decimal.Mod)
 }
 
 func TestDecimal_Overflow(t *testing.T) {
@@ -2052,6 +1844,28 @@ func TestDecimal_Max(t *testing.T) {
 	}
 }
 
+func assertDecimalScan(t *testing.T, a *Decimal, value interface{}, expected Decimal, label string) {
+	t.Helper()
+	err := a.Scan(value)
+	if err != nil {
+		t.Errorf("%s failed with message: %s", label, err)
+	} else if !a.Equal(expected) {
+		t.Errorf("%s does not equal to %s", a, expected)
+	}
+}
+
+func assertNullDecimalScan(t *testing.T, a *NullDecimal, value interface{}, expected Decimal, label string) {
+	t.Helper()
+	err := a.Scan(value)
+	if err != nil {
+		t.Errorf("%s failed with message: %s", label, err)
+	} else if !a.Valid {
+		t.Errorf("%s is null", a.Decimal)
+	} else if !a.Decimal.Equals(expected) {
+		t.Errorf("%v does not equal %v", *a, expected)
+	}
+}
+
 func TestDecimal_Scan(t *testing.T) {
 	// test the Scan method that implements the
 	// sql.Scanner interface
@@ -2065,72 +1879,32 @@ func TestDecimal_Scan(t *testing.T) {
 	dbvalue := 54.33
 	expected := NewFromFloat(dbvalue)
 
-	err := a.Scan(dbvalue)
-	if err != nil {
-		// Scan failed... no need to test result value
-		t.Errorf("a.Scan(54.33) failed with message: %s", err)
-
-	} else {
-		// Scan succeeded... test resulting values
-		if !a.Equal(expected) {
-			t.Errorf("%s does not equal to %s", a, expected)
-		}
-	}
+	assertDecimalScan(t, &a, dbvalue, expected, "a.Scan(54.33)")
 
 	// apparently MySQL 5.7.16 and returns these as float32 so we need
 	// to handle these as well
 	dbvalueFloat32 := float32(54.33)
 	expected = NewFromFloat(float64(dbvalueFloat32))
 
-	err = a.Scan(dbvalueFloat32)
-	if err != nil {
-		// Scan failed... no need to test result value
-		t.Errorf("a.Scan(54.33) failed with message: %s", err)
-
-	} else {
-		// Scan succeeded... test resulting values
-		if !a.Equal(expected) {
-			t.Errorf("%s does not equal to %s", a, expected)
-		}
-	}
+	assertDecimalScan(t, &a, dbvalueFloat32, expected, "a.Scan(54.33)")
 
 	// at least SQLite returns an int64 when 0 is stored in the db
 	// and you specified a numeric format on the schema
 	dbvalueInt := int64(0)
 	expected = New(dbvalueInt, 0)
 
-	err = a.Scan(dbvalueInt)
-	if err != nil {
-		// Scan failed... no need to test result value
-		t.Errorf("a.Scan(0) failed with message: %s", err)
-
-	} else {
-		// Scan succeeded... test resulting values
-		if !a.Equal(expected) {
-			t.Errorf("%s does not equal to %s", a, expected)
-		}
-	}
+	assertDecimalScan(t, &a, dbvalueInt, expected, "a.Scan(0)")
 
 	// in case you specified a varchar in your SQL schema,
 	// the database driver will return byte slice []byte
 	valueStr := "535.666"
 	dbvalueStr := []byte(valueStr)
-	expected, err = NewFromString(valueStr)
+	expected, err := NewFromString(valueStr)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	err = a.Scan(dbvalueStr)
-	if err != nil {
-		// Scan failed... no need to test result value
-		t.Errorf("a.Scan('535.666') failed with message: %s", err)
-
-	} else {
-		// Scan succeeded... test resulting values
-		if !a.Equal(expected) {
-			t.Errorf("%s does not equal to %s", a, expected)
-		}
-	}
+	assertDecimalScan(t, &a, dbvalueStr, expected, "a.Scan('535.666')")
 
 	// lib/pq can also return strings
 	expected, err = NewFromString(valueStr)
@@ -2138,16 +1912,7 @@ func TestDecimal_Scan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = a.Scan(valueStr)
-	if err != nil {
-		// Scan failed... no need to test result value
-		t.Errorf("a.Scan('535.666') failed with message: %s", err)
-	} else {
-		// Scan succeeded... test resulting values
-		if !a.Equal(expected) {
-			t.Errorf("%s does not equal to %s", a, expected)
-		}
-	}
+	assertDecimalScan(t, &a, valueStr, expected, "a.Scan('535.666')")
 
 	type foo struct{}
 	err = a.Scan(foo{})
@@ -2416,19 +2181,7 @@ func TestNullDecimal_Scan(t *testing.T) {
 	dbvalueInt := int64(0)
 	expected = New(dbvalueInt, 0)
 
-	err = a.Scan(dbvalueInt)
-	if err != nil {
-		// Scan failed... no need to test result value
-		t.Errorf("a.Scan(0) failed with message: %s", err)
-
-	} else {
-		// Scan succeeded... test resulting values
-		if !a.Valid {
-			t.Errorf("%s is null", a.Decimal)
-		} else if !a.Decimal.Equals(expected) {
-			t.Errorf("%v does not equal %v", a, expected)
-		}
-	}
+	assertNullDecimalScan(t, &a, dbvalueInt, expected, "a.Scan(0)")
 
 	// in case you specified a varchar in your SQL schema,
 	// the database driver will return byte slice []byte
@@ -2439,19 +2192,7 @@ func TestNullDecimal_Scan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = a.Scan(dbvalueStr)
-	if err != nil {
-		// Scan failed... no need to test result value
-		t.Errorf("a.Scan('535.666') failed with message: %s", err)
-
-	} else {
-		// Scan succeeded... test resulting values
-		if !a.Valid {
-			t.Errorf("%s is null", a.Decimal)
-		} else if !a.Decimal.Equals(expected) {
-			t.Errorf("%v does not equal %v", a, expected)
-		}
-	}
+	assertNullDecimalScan(t, &a, dbvalueStr, expected, "a.Scan('535.666')")
 
 	// lib/pq can also return strings
 	expected, err = NewFromString(valueStr)
@@ -2459,18 +2200,7 @@ func TestNullDecimal_Scan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = a.Scan(valueStr)
-	if err != nil {
-		// Scan failed... no need to test result value
-		t.Errorf("a.Scan('535.666') failed with message: %s", err)
-	} else {
-		// Scan succeeded... test resulting values
-		if !a.Valid {
-			t.Errorf("%s is null", a.Decimal)
-		} else if !a.Decimal.Equals(expected) {
-			t.Errorf("%v does not equal %v", a, expected)
-		}
-	}
+	assertNullDecimalScan(t, &a, valueStr, expected, "a.Scan('535.666')")
 }
 
 func TestNullDecimal_Value(t *testing.T) {
@@ -2668,21 +2398,40 @@ func TestRoundBankAnomaly(t *testing.T) {
 	}
 }
 
+var trigInputs = []string{
+	"-2.91919191919191919",
+	"-1.0",
+	"-0.25",
+	"0.0",
+	"0.33",
+	"1.0",
+	"5.0",
+	"10",
+	"11000020.2407442310156021090304691671842603586882014729198302312846062338790031898128063403419218957424",
+}
+
+func assertUnaryOperation(t *testing.T, inputs, sols []string, operation func(d Decimal) Decimal) {
+	t.Helper()
+	for i, inp := range inputs {
+		d, err := NewFromString(inp)
+		if err != nil {
+			t.FailNow()
+		}
+		s, err := NewFromString(sols[i])
+		if err != nil {
+			t.FailNow()
+		}
+		a := operation(d)
+		if !a.Equal(s) {
+			t.Errorf("expected %s, got %s", s, a)
+		}
+	}
+}
+
 // Trig tests
 
 // For Atan
 func TestAtan(t *testing.T) {
-	inps := []string{
-		"-2.91919191919191919",
-		"-1.0",
-		"-0.25",
-		"0.0",
-		"0.33",
-		"1.0",
-		"5.0",
-		"10",
-		"11000020.2407442310156021090304691671842603586882014729198302312846062338790031898128063403419218957424",
-	}
 	sols := []string{
 		"-1.24076438822058001027437062753106",
 		"-0.78539816339744833061616997868383",
@@ -2694,35 +2443,11 @@ func TestAtan(t *testing.T) {
 		"1.47112767430373453123233995736766",
 		"1.57079623588597296123259450235374",
 	}
-	for i, inp := range inps {
-		d, err := NewFromString(inp)
-		if err != nil {
-			t.FailNow()
-		}
-		s, err := NewFromString(sols[i])
-		if err != nil {
-			t.FailNow()
-		}
-		a := d.Atan()
-		if !a.Equal(s) {
-			t.Errorf("expected %s, got %s", s, a)
-		}
-	}
+	assertUnaryOperation(t, trigInputs, sols, Decimal.Atan)
 }
 
 // For Sin
 func TestSin(t *testing.T) {
-	inps := []string{
-		"-2.91919191919191919",
-		"-1.0",
-		"-0.25",
-		"0.0",
-		"0.33",
-		"1.0",
-		"5.0",
-		"10",
-		"11000020.2407442310156021090304691671842603586882014729198302312846062338790031898128063403419218957424",
-	}
 	sols := []string{"-0.22057186252002995641471297726318877448242875710373383657841216606788849153474483300147427943530288911869356126149550184271061369789963810497434594683859566879253561990821788142048867910104964466745284318577343435957806286762494529983369776697504436326725441516925396488258485248699247367113416543705253919473126183478178486954138205996912770183192357029798618739277146694040778731661407420114923656224752540889120768",
 		"-0.841470984807896544828551915928318375739843472469519282898610111931110319333748010828751784005573402229699531838022117989945539661588502120624574802425114599802714611508860519655182175315926637327774878594985045816542706701485174683683726979309922117859910272413672784175028365607893544855897795184024100973080880074046886009375162838756876336134083638363801171409953672944184918309063800980214873465660723218405962257950683415203634506166523593278",
 		"-0.2474039592545229296662577977006816864013671875",
@@ -2733,35 +2458,11 @@ func TestSin(t *testing.T) {
 		"-0.54402111088937016772477554483765124109312606762621462357463994520238396180161585438877562935656067241573063207614488370477645194661241525080677431257416988398683714890165970942834453391033857378247849486306346743023618509617104937236345831462093934032592562972419977883837745736210439651143668255744843041350221801750331646628192115694352540293150183983357476391787825596543270240461102629075832777618592034309799936",
 		"-0.564291758480422881634770440632390475980828840253516895637281099241819037882007239070203007530085741820184955492382572029153491807930868879341091067301689987699567034024159005627332722089169680203292567574310010066799858914647295684974242359142300929248173166551428537696685165964880390889406578530338963341989826231514301546476672476399906348023294571001061677668735117509440368611093448917120819545826797975989350435900286332895885871219875665471968941335407351099209738417818747252638912592184093301853338763294381446907254104878969784040526201729163408095795934201105630182851806342356035203279670146684553491616847294749721014579109870396804713831114709372638323643327823671187472335866664108658093206409882794958673673978956925250261545083579947618620746006004554405785185537391110314728988164693223775249484198058394348289545771967707968288542718255197272633789792059019367104377340604030147471453833808674013259696102003732963091159662478879760121731138091114134586544668859915547568540172541576138084166990547345181184322550297604278946942918844039406876827936831612756344331500301118652183156052728447906384772901595431751550607818380262138322673253023464533931883787069611052589166000316238423939491520880451263927981787175602294299295744",
 	}
-	for i, inp := range inps {
-		d, err := NewFromString(inp)
-		if err != nil {
-			t.FailNow()
-		}
-		s, err := NewFromString(sols[i])
-		if err != nil {
-			t.FailNow()
-		}
-		a := d.Sin()
-		if !a.Equal(s) {
-			t.Errorf("expected %s, got %s", s, a)
-		}
-	}
+	assertUnaryOperation(t, trigInputs, sols, Decimal.Sin)
 }
 
 // For Cos
 func TestCos(t *testing.T) {
-	inps := []string{
-		"-2.91919191919191919",
-		"-1.0",
-		"-0.25",
-		"0.0",
-		"0.33",
-		"1.0",
-		"5.0",
-		"10",
-		"11000020.2407442310156021090304691671842603586882014729198302312846062338790031898128063403419218957424",
-	}
 	sols := []string{
 		"-0.975370726167463467746508538219884948528729295145689640359666742268127382748782064668565276308334226452812521220478854320025773591423493734486361306323829818426063430805234608660356853863442937297855742231573288105774823103008774355455799906250461848079705023428527473474556899228935370709945979509634251305018978306493011197513482210179171510947538040406781879762352211326273272515279567525396877609653501706919545667682725671944948392322552266752",
 		"0.54030230586813965874561515067176071767603141150991567490927772778673118786033739102174242337864109186439207498973007363884202112942385976796862442063752663646870430360736682397798633852405003167527051283327366631405990604840629657123985368031838052877290142895506386796217551784101265975360960112885444847880134909594560331781699767647860744559228420471946006511861233129745921297270844542687374552066388998112901504",
@@ -2773,35 +2474,11 @@ func TestCos(t *testing.T) {
 		"-0.839071529076452222947082170022504835457755803801719612447629165523199043803440231769716865070163209041973184176293170330332317060558438085478980463542480791358920580076809381102480339018809694514100495572097422057215638383077242523713704127605770444906854175870243452753002238589530499630034663296166308443155999957196346563161387705205277189957388653461251461388391745795979375660087266037741360406956289962327970672363315696841378765492754546688",
 		"-0.82557544253149396284458404188071504476091346830440347376462206521981928020803354950315062147200396866217255527509254080721982393941347365824137698491042935894213870423296625749297033966815252917361266452901192457318047750698424190124169875103436588397415032138037063155981648677895645409699825582226442363080800781881653440538927704569142007751338851079530521979429507520541625303794665680584709171813053216867014700596866196844144286737568957809383224972108999354839705480223052622003994027222120126949093911643497423100187973906980635670000034664323357488815820848035808846624518774608931622703631130673844138378087837990739103263093532314835289302930152150130664948083902949999427848344301686172490282395687167681679607401220592559832932068966455384902377056623736013617949634746332323529256184776892339963173795176200590119077305668901887229709592836744082027738666294887303249770621722032438202753270710379312736193201366287952361100525126056993039858894987153270630277483613793395809214871734783742285495171911648254647287555645360520115341268930844095156502348405343740866836850201634640011708462641462047870611041595707018966032206807675586825362640000739202116391403514629284000986232673698892843586989003952425039512325844566790376383098534975022847888104706525937115931692008959513984157709954859352131323440787667052399474107219968",
 	}
-	for i, inp := range inps {
-		d, err := NewFromString(inp)
-		if err != nil {
-			t.FailNow()
-		}
-		s, err := NewFromString(sols[i])
-		if err != nil {
-			t.FailNow()
-		}
-		a := d.Cos()
-		if !a.Equal(s) {
-			t.Errorf("expected %s, got %s", s, a)
-		}
-	}
+	assertUnaryOperation(t, trigInputs, sols, Decimal.Cos)
 }
 
 // For Tan
 func TestTan(t *testing.T) {
-	inps := []string{
-		"-2.91919191919191919",
-		"-1.0",
-		"-0.25",
-		"0.0",
-		"0.33",
-		"1.0",
-		"5.0",
-		"10",
-		"11000020.2407442310156021090304691671842603586882014729198302312846062338790031898128063403419218957424",
-	}
 	sols := []string{
 		"0.2261415650505790298980791606748881031998682652",
 		"-1.5574077246549025",
@@ -2813,20 +2490,7 @@ func TestTan(t *testing.T) {
 		"0.6483608274590872485524085572681343280321117494",
 		"0.68351325561491170753499935023939368502774607234006019034769919811202010905597996164029250820702097041244539696",
 	}
-	for i, inp := range inps {
-		d, err := NewFromString(inp)
-		if err != nil {
-			t.FailNow()
-		}
-		s, err := NewFromString(sols[i])
-		if err != nil {
-			t.FailNow()
-		}
-		a := d.Tan()
-		if !a.Equal(s) {
-			t.Errorf("expected %s, got %s", s, a)
-		}
-	}
+	assertUnaryOperation(t, trigInputs, sols, Decimal.Tan)
 }
 
 func ExampleNewFromFloat32() {
